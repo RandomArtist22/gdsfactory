@@ -773,9 +773,9 @@ materializer), reconciles endpoints that are the same cross-section apart from
 their core-band extents at the **narrowest** core; otherwise it is `None`.
 
 The free [`extrude`]`(path, cross_section, ports, extra_ports, simplify)` sweeps a profile
-along a polyline of database-unit points: one boundary polygon per band (a
-mitered offset of the path between `min` and `max`, on the band's own `(layer,
-datatype)`). `ports` names the core group's port at each end (`(start, end)`, or
+along a polyline of database-unit points: one or more boundary polygons per
+band (a mitered offset of the path between `min` and `max`, on the band's own
+`(layer, datatype)`). `ports` names the core group's port at each end (`(start, end)`, or
 `None` to omit); each `extra_ports` entry `(band, start, end)` adds a port on
 that band at each end, offset to the band's centre and naming the built-in rect
 of its layer pair and width; each `simplify` entry `(band, tolerance)` simplifies
@@ -793,7 +793,11 @@ inset end keeps the segment heading. A path that ends where it starts is swept
 up to that point, with a port at each end; its closing corner is mitered like
 any other, and a closed path with fewer than three distinct vertices is swept
 as an open path. A closed path needs its sampled band offsets to match at the
-first and last sample; otherwise the extrusion is empty.
+first and last sample; otherwise the extrusion is empty. Where the rounded
+outline crosses itself, because the path turns tighter than an edge is far from
+it or a later part of the path passes over an earlier one, the band is written
+as the union of the quads its segments sweep, as outlines that do not cross
+themselves, instead of one crossing walk.
 Samples belong to the input path, not its deduplicated grid vertices.
 Each pair of sampled edges has one value per original point. Runs that
 snap together keep the first sample, except at the final face which
