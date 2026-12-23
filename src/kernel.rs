@@ -5,7 +5,7 @@
 //! boundary as an `(x, y)` integer pair, and contour/polygon inputs are
 //! sequences of those pairs.
 
-use pyo3::exceptions::{PyIOError, PyNotImplementedError, PyValueError};
+use pyo3::exceptions::{PyIOError, PyNotImplementedError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
 
@@ -356,6 +356,17 @@ impl PyBbox {
     fn include(&mut self, value: (Scalar, Scalar)) {
         self.0.include(point(value));
     }
+
+    /// Returns the box enlarged by `dx` on both axes, or by `dx` and `dy`.
+    #[pyo3(signature = (dx, dy = None))]
+    fn enlarged(&self, dx: Scalar, dy: Option<Scalar>) -> PyBbox {
+        PyBbox(self.0.enlarged(dx, dy.unwrap_or(dx)))
+    }
+
+    /// The integer center rounded down on each axis, or `(0, 0)` if empty.
+    fn center(&self) -> (Scalar, Scalar) {
+        vertex(self.0.center())
+    }
 }
 
 /// One outer boundary with zero or more hole boundaries.
@@ -426,9 +437,35 @@ impl PyPolygon {
         PyBbox(self.0.bounding_box())
     }
 
+    /// The smallest box containing every vertex (alias of `bounding_box`).
+    fn bbox(&self) -> PyBbox {
+        PyBbox(self.0.bounding_box())
+    }
+
     /// The normalized polygon, or `None` if any contour collapses.
     fn normalized(&self) -> Option<PyPolygon> {
         self.0.normalized().map(PyPolygon)
+    }
+
+    /// Whether the polygon is one axis-aligned rectangle without holes.
+    fn is_box(&self) -> bool {
+        self.0.is_box()
+    }
+
+    /// Returns a translated copy.
+    fn moved(&self, dx: Scalar, dy: Scalar) -> Self {
+        let shift = |contour: &ModelContour| {
+            ModelContour::new(
+                contour
+                    .iter()
+                    .map(|value| Vec2::new(value.x + dx, value.y + dy))
+                    .collect(),
+            )
+        };
+        Self(ModelPolygon::new(
+            shift(&self.0.outer),
+            self.0.holes.iter().map(shift).collect(),
+        ))
     }
 
     /// Checks the arithmetic contract and polygon topology; raises
@@ -449,6 +486,11 @@ impl PyPolygon {
 
     /// Whether a point is inside the polygon or on its boundary.
     fn contains(&self, value: (Scalar, Scalar)) -> bool {
+        self.0.contains(point(value))
+    }
+
+    /// Whether a point is inside the polygon or on its boundary.
+    fn inside(&self, value: (Scalar, Scalar)) -> bool {
         self.0.contains(point(value))
     }
 }
@@ -1296,6 +1338,21 @@ impl PyEdge {
             Vec2::new(self.0.end.x + dx, self.0.end.y + dy),
         ))
     }
+    /// Whether the two closed segments share at least one point.
+    fn intersects(&self, other: &PyEdge) -> bool {
+        self.0.segments_relation(other.0) != ModelSegmentRelation::Disjoint
+    }
+    /// The collinear positive-length overlap, or `None` when there is none.
+    fn overlap(&self, other: &PyEdge) -> Option<Self> {
+        match self.0.segments_relation(other.0) {
+            ModelSegmentRelation::Overlap(edge) => Some(Self(edge)),
+            _ => None,
+        }
+    }
+    /// The intersection point rounded like KLayout, or `None` if disjoint.
+    fn intersection_point(&self, other: &PyEdge) -> Option<(Scalar, Scalar)> {
+        edge_intersection_point(self.0, other.0).map(vertex)
+    }
     fn to_s(&self) -> String {
         format!(
             "({},{};{},{})",
@@ -1477,6 +1534,93 @@ impl PyEdgePairs {
 /// length/distance values rounded to nearest integer (ties to even).
 fn klayout_integer(value: f64) -> i128 {
     value.round_ties_even() as i128
+}
+
+fn clamp_kernel_coord(value: i128) -> Scalar {
+    value.clamp(i128::from(KERNEL_COORD_MIN), i128::from(KERNEL_COORD_MAX)) as Scalar
+}
+
+fn edge_intersection_point(first: ModelEdge, second: ModelEdge) -> Option<Vec2> {
+    match first.segments_relation(second) {
+        ModelSegmentRelation::Disjoint => None,
+        ModelSegmentRelation::Touch(point) => Some(point),
+        ModelSegmentRelation::Overlap(edge) => Some(edge.start),
+        ModelSegmentRelation::Cross => Some(crossing_point_round(first, second)),
+    }
+}
+
+/// The interior crossing of two segments, rounded to the nearest integer with
+/// ties rounded down like KLayout.
+///
+/// The product `dx * num` can exceed `i128` for `i64` coordinates, so it is
+/// formed in 256 bits before dividing by the cross product.
+fn crossing_point_round(first: ModelEdge, second: ModelEdge) -> Vec2 {
+    let dx1 = i128::from(first.end.x) - i128::from(first.start.x);
+    let dy1 = i128::from(first.end.y) - i128::from(first.start.y);
+    let dx2 = i128::from(second.end.x) - i128::from(second.start.x);
+    let dy2 = i128::from(second.end.y) - i128::from(second.start.y);
+    let denom = dx1 * dy2 - dy1 * dx2;
+    let qpx = i128::from(second.start.x) - i128::from(first.start.x);
+    let qpy = i128::from(second.start.y) - i128::from(first.start.y);
+    let num = qpx * dy2 - qpy * dx2;
+    let (num, denom) = if denom < 0 {
+        (-num, -denom)
+    } else {
+        (num, denom)
+    };
+    debug_assert!(num > 0 && num < denom);
+    let divisor = denom as u128;
+    let axis = |start: Scalar, delta: i128| -> Scalar {
+        let magnitude = delta.unsigned_abs();
+        let (high, low) = mul_u128(num as u128, magnitude);
+        let (quotient, remainder) = div_u256_by_u128(high, low, divisor);
+        let round_up = if delta < 0 {
+            remainder >= divisor - remainder
+        } else {
+            remainder > divisor - remainder
+        };
+        let offset = if delta < 0 {
+            -(quotient as i128) - i128::from(round_up)
+        } else {
+            quotient as i128 + i128::from(round_up)
+        };
+        clamp_kernel_coord(i128::from(start) + offset)
+    };
+    Vec2::new(axis(first.start.x, dx1), axis(first.start.y, dy1))
+}
+
+fn mul_u128(a: u128, b: u128) -> (u128, u128) {
+    let mask = u128::from(u64::MAX);
+    let (a_lo, a_hi) = (a & mask, a >> 64);
+    let (b_lo, b_hi) = (b & mask, b >> 64);
+    let low_low = a_lo * b_lo;
+    let low_high = a_lo * b_hi;
+    let high_low = a_hi * b_lo;
+    let high_high = a_hi * b_hi;
+    let mid = (low_low >> 64) + (low_high & mask) + (high_low & mask);
+    let low = (low_low & mask) | (mid << 64);
+    let high = high_high + (low_high >> 64) + (high_low >> 64) + (mid >> 64);
+    (high, low)
+}
+
+fn div_u256_by_u128(high: u128, low: u128, divisor: u128) -> (u128, u128) {
+    let bits = 256 - high.leading_zeros() as usize;
+    let mut remainder = 0_u128;
+    let mut quotient = 0_u128;
+    for bit in (0..bits).rev() {
+        let value = if bit >= 128 {
+            (high >> (bit - 128)) & 1
+        } else {
+            (low >> bit) & 1
+        };
+        remainder = (remainder << 1) | value;
+        quotient <<= 1;
+        if remainder >= divisor {
+            remainder -= divisor;
+            quotient |= 1;
+        }
+    }
+    (quotient, remainder)
 }
 
 fn klayout_polygon_area(polygon: &ModelPolygon) -> i128 {
@@ -1842,13 +1986,65 @@ impl PartialEq for PyRegion {
 
 impl Eq for PyRegion {}
 
+fn region_from_object(value: &Bound<'_, PyAny>) -> PyResult<PyRegion> {
+    if let Ok(polygon) = value.extract::<PyRef<'_, PyPolygon>>() {
+        return Ok(PyRegion(ModelRegion::from_raw(vec![polygon.0.clone()])));
+    }
+    if let Ok(contour) = value.extract::<PyRef<'_, PyContour>>() {
+        return Ok(PyRegion(ModelRegion::from_raw(vec![ModelPolygon::from(
+            contour.0.clone(),
+        )])));
+    }
+    if let Ok(bbox) = value.extract::<PyRef<'_, PyBbox>>() {
+        return Ok(PyRegion(ModelRegion::from_raw(
+            bbox_rectangle(bbox.0).into_iter().collect(),
+        )));
+    }
+    if let Ok(region) = value.extract::<PyRef<'_, PyRegion>>() {
+        return Ok(PyRegion(region.0.clone()));
+    }
+    let polygons = value.extract::<Vec<PyPolygon>>()?;
+    Ok(PyRegion(ModelRegion::from_raw(
+        polygons.into_iter().map(|polygon| polygon.0).collect(),
+    )))
+}
+
 #[pymethods]
 impl PyRegion {
-    /// Builds a region from raw polygons (stored unmerged, as KLayout does).
+    /// Builds a region from a Polygon, Contour, Bbox, Region or polygon
+    /// sequence, stored unmerged as KLayout does.
     #[new]
-    #[pyo3(signature = (polygons = Vec::new()))]
-    fn new(polygons: Vec<PyPolygon>) -> Self {
-        Self(ModelRegion::from_raw(self::polygons(polygons)))
+    #[pyo3(signature = (*args, **kwargs))]
+    fn new(args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
+        if args.len() > 1 {
+            return Err(PyTypeError::new_err(
+                "Region() takes at most 1 positional argument",
+            ));
+        }
+        if let Some(kwargs) = kwargs {
+            for (key, _) in kwargs.iter() {
+                let key: String = key.extract()?;
+                if key != "polygons" {
+                    return Err(PyTypeError::new_err(format!(
+                        "Region() got an unexpected keyword argument '{key}'"
+                    )));
+                }
+            }
+            if let Some(value) = kwargs.get_item("polygons")? {
+                if !args.is_empty() {
+                    return Err(PyTypeError::new_err(
+                        "Region() got multiple values for argument 'polygons'",
+                    ));
+                }
+                return region_from_object(&value);
+            }
+        }
+        if args.is_empty() {
+            Ok(Self(ModelRegion::from_raw(Vec::new())))
+        } else {
+            let value = args.get_item(0)?;
+            region_from_object(&value)
+        }
     }
 
     /// The empty region.

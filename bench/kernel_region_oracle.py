@@ -487,6 +487,43 @@ def check_drc_fixtures(mismatches):
     if str(kb) != str(mb) or repr(mb) != mb.to_s():
         mismatches.append(("bbox_string", (str(kb), str(mb))))
 
+    for x0, y0, x1, y1 in ((0, 0, 9, 19), (-9, -19, 2, 6), (0, 0, 10, 10)):
+        kbox = db.Box(x0, y0, x1, y1)
+        mbox = K.Bbox((x0, y0), (x1, y1))
+        if (kbox.center().x, kbox.center().y) != mbox.center():
+            mismatches.append(("bbox_center", (x0, y0, x1, y1)))
+        for dx, dy in ((1, 1), (1, 2), (-3, -2), (-20, -20)):
+            kenlarged = kbox.enlarged(dx, dy)
+            menlarged = mbox.enlarged(dx, dy)
+            key_enlarged = (
+                kenlarged.p1.x,
+                kenlarged.p1.y,
+                kenlarged.p2.x,
+                kenlarged.p2.y,
+                kenlarged.empty(),
+            )
+            my_enlarged = (
+                menlarged.min[0],
+                menlarged.min[1],
+                menlarged.max[0],
+                menlarged.max[1],
+                menlarged.is_empty(),
+            )
+            if key_enlarged != my_enlarged:
+                mismatches.append(("bbox_enlarged", (x0, y0, x1, y1, dx, dy)))
+
+    for points in (
+        [(0, 0), (10, 0), (10, 10), (0, 10)],
+        [(0, 0), (0, 10), (10, 10), (10, 0)],
+        [(0, 0), (5, 0), (10, 0), (10, 10), (0, 10)],
+        [(0, 5), (5, 0), (10, 5), (5, 10)],
+        [(0, 0), (10, 0), (0, 10)],
+    ):
+        kpoly = db.Polygon([db.Point(x, y) for x, y in points])
+        mpoly = K.Polygon(points)
+        if kpoly.is_box() != mpoly.is_box():
+            mismatches.append(("polygon_is_box", tuple(points)))
+
     # merged(min_wc) overlap-wrap selection.
     wrap_k = db.Region(
         [

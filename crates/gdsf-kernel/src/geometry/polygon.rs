@@ -101,6 +101,28 @@ impl Polygon {
     pub fn contains(&self, point: Vec2) -> bool {
         self.point_in_polygon(point) != PointLocation::Outside
     }
+
+    /// Whether the polygon is one axis-aligned rectangle without holes.
+    pub fn is_box(&self) -> bool {
+        if !self.holes.is_empty() {
+            return false;
+        }
+        let Some(normalized) = self.normalized() else {
+            return false;
+        };
+        if normalized.outer.len() != 4 {
+            return false;
+        }
+        let rectilinear = normalized
+            .outer
+            .edges()
+            .all(|edge| edge.start.x == edge.end.x || edge.start.y == edge.end.y);
+        let bbox = normalized.bounding_box();
+        let area2 = 2
+            * (i128::from(bbox.max.0.x) - i128::from(bbox.min.0.x))
+            * (i128::from(bbox.max.0.y) - i128::from(bbox.min.0.y));
+        rectilinear && area2 == normalized.signed_area2().unsigned_abs() as i128
+    }
 }
 
 impl From<Contour> for Polygon {
@@ -778,5 +800,36 @@ mod tests {
             })
             .collect();
         assert_eq!(Polygon::new(outer, holes).validate(), Ok(()));
+    }
+
+    #[test]
+    fn is_box_accepts_rectangles_after_normalization() {
+        assert!(rect(0, 0, 10, 10).is_box());
+        let clockwise = Polygon::from(Contour(vec![v(0, 0), v(0, 10), v(10, 10), v(10, 0)]));
+        assert!(clockwise.is_box());
+        let messy = Polygon::from(Contour(vec![
+            v(0, 0),
+            v(5, 0),
+            v(10, 0),
+            v(10, 10),
+            v(0, 10),
+            v(0, 0),
+        ]));
+        assert!(messy.is_box());
+    }
+
+    #[test]
+    fn is_box_rejects_holes_diagonals_and_degenerate_shapes() {
+        let with_hole = Polygon::new(rect_contour(0, 0, 10, 10), vec![rect_contour(2, 2, 4, 4)]);
+        assert!(!with_hole.is_box());
+        let diamond = Polygon::from(Contour(vec![v(0, 5), v(5, 0), v(10, 5), v(5, 10)]));
+        assert!(!diamond.is_box());
+        let triangle = Polygon::from(Contour(vec![v(0, 0), v(10, 0), v(0, 10)]));
+        assert!(!triangle.is_box());
+        assert!(!Polygon::default().is_box());
+        let line = Polygon::from(Contour(vec![v(0, 0), v(10, 0)]));
+        assert!(!line.is_box());
+        let bowtie = Polygon::from(Contour(vec![v(0, 0), v(10, 10), v(10, 0), v(0, 10)]));
+        assert!(!bowtie.is_box());
     }
 }
