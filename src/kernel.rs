@@ -489,9 +489,9 @@ impl PyPolygon {
         self.0.contains(point(value))
     }
 
-    /// Whether a point is inside the polygon or on its boundary.
+    /// Whether a point is strictly inside the polygon (boundary excluded).
     fn inside(&self, value: (Scalar, Scalar)) -> bool {
-        self.0.contains(point(value))
+        self.0.point_in_polygon(point(value)) == PointLocation::Inside
     }
 }
 
@@ -1544,7 +1544,7 @@ fn edge_intersection_point(first: ModelEdge, second: ModelEdge) -> Option<Vec2> 
     match first.segments_relation(second) {
         ModelSegmentRelation::Disjoint => None,
         ModelSegmentRelation::Touch(point) => Some(point),
-        ModelSegmentRelation::Overlap(edge) => Some(edge.start),
+        ModelSegmentRelation::Overlap(_) => None,
         ModelSegmentRelation::Cross => Some(crossing_point_round(first, second)),
     }
 }

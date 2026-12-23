@@ -511,7 +511,7 @@ def test_polygon_bbox_inside_moved_and_is_box() -> None:
     square = box(0, 0, 10, 10)
     assert square.bbox() == square.bounding_box() == kernel.Bbox((0, 0), (10, 10))
     assert square.inside((5, 5))
-    assert square.inside((0, 0))
+    assert not square.inside((0, 0))
     assert not square.inside((11, 5))
 
     moved = square.moved(3, -4)
@@ -524,8 +524,8 @@ def test_polygon_bbox_inside_moved_and_is_box() -> None:
     )
     assert hole_poly.bbox() == kernel.Bbox((0, 0), (10, 10))
     assert hole_poly.inside((1, 1))
-    assert hole_poly.inside((0, 0))
-    assert hole_poly.inside((2, 4))
+    assert not hole_poly.inside((0, 0))
+    assert not hole_poly.inside((2, 4))
     assert not hole_poly.inside((4, 4))
     assert not hole_poly.is_box()
     moved_hole = hole_poly.moved(3, -4)
@@ -592,23 +592,23 @@ def test_edge_relations_and_intersection_point() -> None:
     overlap_b = kernel.Edge((2, 0), (6, 0))
     assert overlap_a.intersects(overlap_b)
     assert overlap_a.overlap(overlap_b) == kernel.Edge((2, 0), (4, 0))
-    assert overlap_a.intersection_point(overlap_b) == (2, 0)
+    assert overlap_a.intersection_point(overlap_b) is None
 
     reversed_a = kernel.Edge((4, 0), (0, 0))
     reversed_b = kernel.Edge((6, 0), (2, 0))
     assert reversed_a.intersects(reversed_b)
     assert reversed_a.overlap(reversed_b) == kernel.Edge((2, 0), (4, 0))
-    assert reversed_a.intersection_point(reversed_b) == (2, 0)
+    assert reversed_a.intersection_point(reversed_b) is None
 
     contained_a = kernel.Edge((0, 0), (10, 0))
     contained_b = kernel.Edge((4, 0), (2, 0))
     assert contained_a.overlap(contained_b) == kernel.Edge((2, 0), (4, 0))
-    assert contained_a.intersection_point(contained_b) == (2, 0)
+    assert contained_a.intersection_point(contained_b) is None
 
     vertical_a = kernel.Edge((0, 4), (0, 0))
     vertical_b = kernel.Edge((0, 6), (0, 2))
     assert vertical_a.overlap(vertical_b) == kernel.Edge((0, 2), (0, 4))
-    assert vertical_a.intersection_point(vertical_b) == (0, 2)
+    assert vertical_a.intersection_point(vertical_b) is None
 
     collinear_a = kernel.Edge((0, 0), (2, 0))
     collinear_b = kernel.Edge((2, 0), (4, 0))

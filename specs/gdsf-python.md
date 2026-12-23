@@ -3045,6 +3045,6 @@ The kernel `Bbox` binding exposes KLayout Box-compatible `left`, `bottom`, `righ
 
 Python `Region.swap()` returns self after mutating both regions. Python `Region(...)` accepts a `Polygon`, `Contour`, `Bbox`, `Region` or polygon sequence; a copied `Region` keeps its raw/merged state. Python `Region.to_s()`/`str()`/`repr()` serialize raw polygons using KLayout canonical contour orientation (outer clockwise, holes counter-clockwise, starting at the lowest-y/leftmost vertex).
 
-Python `Polygon.to_s()`/`str()`/`repr()` use KLayout canonical contour text (outer clockwise, holes counter-clockwise, lowest-y/leftmost start). Python `Polygon` also has `bbox()`, `inside(point)`, `moved(dx, dy)` and `is_box()`.
+Python `Polygon.to_s()`/`str()`/`repr()` use KLayout canonical contour text (outer clockwise, holes counter-clockwise, lowest-y/leftmost start). Python `Polygon` also has `bbox()`, `inside(point)`, `moved(dx, dy)` and `is_box()`; `inside` is strict interior, matching KLayout (a boundary point returns false), while `contains` includes the boundary.
 
-Python `Edge` adds `intersects(other)`, `overlap(other)` and `intersection_point(other)` on top of the kernel's exact `segments_relation`: `overlap` returns the collinear overlap edge or `None`, and `intersection_point` rounds to the nearest integer with ties rounded down like KLayout.
+Python `Edge` adds `intersects(other)`, `overlap(other)` and `intersection_point(other)` on top of the kernel's exact `segments_relation`: `overlap` returns the collinear overlap edge or `None`, and `intersection_point` returns `None` for disjoint or overlapping edges as KLayout does, and rounds point intersections to the nearest integer with ties rounded down like KLayout.
