@@ -537,9 +537,7 @@ pub fn extrude(
                     .find(|(band, _)| *band == index)
                     .map(|(_, tolerance)| *tolerance as f64)
             });
-        let raw = tolerance
-            .is_some()
-            .then(|| (rounded_points(&far), rounded_points(&near)));
+        let raw = tolerance.is_some().then(|| (far.clone(), near.clone()));
         if let Some(tolerance) = tolerance {
             far = crate::simplify(&far, tolerance);
             near = crate::simplify(&near, tolerance);
@@ -557,8 +555,8 @@ pub fn extrude(
         let pieces = if is_simple_outline(&outline_points) {
             vec![outline]
         } else {
-            let (raw_far, raw_near) = raw.unwrap_or((far_xy, near_xy));
-            let pieces = swept_pieces(&raw_far, &raw_near);
+            let (raw_far, raw_near) = raw.unwrap_or((far, near));
+            let pieces = swept_pieces(points, (&far_at, &raw_far), (&near_at, &raw_near));
             if pieces.is_empty() {
                 vec![outline]
             } else {
@@ -865,15 +863,67 @@ fn is_simple_outline(points: &[[i32; 2]]) -> bool {
     }
 }
 
+/// The cosine of the sharpest turn between two samples of a curve (about 25
+/// degrees). A path that turns more has a corner there.
+const MIN_CURVE_COS: f64 = 0.9;
+
 /// The area a folded band covers, as the union of one quad per path segment
 /// between its far and near edges. Every quad is wound positively, so crossing
 /// lobes add instead of cancelling.
-fn swept_pieces(far: &[[i32; 2]], near: &[[i32; 2]]) -> Vec<crate::Contours> {
-    let quads: Vec<crate::Contours> = far
-        .windows(2)
-        .zip(near.windows(2))
-        .filter_map(|(far, near)| {
-            let mut ring = [far[0], far[1], near[1], near[0]];
+///
+/// `far` and `near` hold the offset of each edge at each point, and the mitered
+/// edge. The quads of a curve end on the miters. At a corner they do not: on the
+/// inside of the turn the miter runs back past a leg that is shorter than the band
+/// is wide there, and the quad would pinch to a point. The legs of a corner end
+/// square, and a kite fills the outside of the turn up to the miter.
+fn swept_pieces(
+    points: &[[f64; 2]],
+    far: (&[f64], &[[f64; 2]]),
+    near: (&[f64], &[[f64; 2]]),
+) -> Vec<crate::Contours> {
+    let last = points.len() - 1;
+    let direction = |i: usize| {
+        let (dx, dy) = (
+            points[i + 1][0] - points[i][0],
+            points[i + 1][1] - points[i][1],
+        );
+        let len = dx.hypot(dy);
+        (len > 1e-9).then(|| (dx / len, dy / len))
+    };
+    let closed = is_closed(points);
+    // The directions into and out of a point the path turns sharply at. An edge
+    // that does not have the path inside it is not a leg with a width of its own.
+    let corner = |i: usize| {
+        let (into, out) = match i {
+            _ if i > 0 && i < last => (i - 1, i),
+            _ if closed => (last - 1, 0),
+            _ => return None,
+        };
+        let (a, b) = (direction(into)?, direction(out)?);
+        let turns = a.0 * b.0 + a.1 * b.1 < MIN_CURVE_COS;
+        (turns && far.0[i] > 0.0 && near.0[i] < 0.0).then_some((a, b))
+    };
+    let mut rings: Vec<[[f64; 2]; 4]> = Vec::with_capacity(last);
+    for i in 0..last {
+        let end = |at: usize| match (corner(at), direction(i)) {
+            (Some(_), Some(dir)) => (
+                shift(points[at], dir, far.0[at]),
+                shift(points[at], dir, near.0[at]),
+            ),
+            _ => (far.1[at], near.1[at]),
+        };
+        let (start, stop) = (end(i), end(i + 1));
+        rings.push([start.0, stop.0, stop.1, start.1]);
+        if let Some((a, b)) = corner(i) {
+            let left = a.0 * b.1 - a.1 * b.0 > 0.0;
+            let (p, d) = (points[i], if left { far.0[i] } else { near.0[i] });
+            rings.push([p, shift(p, a, d), miter(p, a, b, d), shift(p, b, d)]);
+        }
+    }
+    let quads: Vec<crate::Contours> = rings
+        .into_iter()
+        .filter_map(|ring| {
+            let mut ring = ring.map(rounded);
             let twice: i128 = (0..4)
                 .map(|i| {
                     let (a, b) = (ring[i], ring[(i + 1) % 4]);

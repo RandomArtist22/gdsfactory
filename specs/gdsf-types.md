@@ -809,7 +809,11 @@ offsets to match at the first and last sample; otherwise the extrusion is empty.
 Where the rounded outline crosses itself, because the path turns tighter than an
 edge is far from it or a later part of the path passes over an earlier one, the
 band is written as the union of the quads its segments sweep, as outlines that do
-not cross themselves, instead of one crossing walk.
+not cross themselves, instead of one crossing walk. Where the path turns by more
+than about 25 degrees there, the quads of a band that has the path inside it end
+square, and a kite fills the outside of the corner up to its miter. So a leg that
+is shorter than the band is wide keeps the full width, where its mitered quad
+would pinch to a point.
 Samples belong to the input path, not its deduplicated grid vertices.
 Each pair of sampled edges has one value per original point. Runs that
 snap together keep the first sample, except at the final face which
